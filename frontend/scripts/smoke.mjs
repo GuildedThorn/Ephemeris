@@ -33,7 +33,8 @@ const BASE = `https://localhost:${PORT}`;
 const DIST = "node_modules/.smoke-dist"; // throwaway, already git-ignored
 
 const routes = [
-	"/", "/login", "/register", "/notes", "/settings",
+	"/", "/login", "/register", "/dashboard", "/pulse", "/projects",
+	"/projects/ephemeris", "/proposals", "/sources", "/settings",
 ];
 
 const isReactBreak = (t) =>

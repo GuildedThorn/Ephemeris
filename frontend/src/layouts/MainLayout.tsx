@@ -1,8 +1,10 @@
 import { Outlet } from "react-router-dom";
 import NavBar from "@components/ui/NavBar";
 import Footer from "@components/ui/Footer";
+import { useAuth } from "@components/AuthContext";
 
 export default function MainLayout() {
+	const { isAuthenticated } = useAuth();
 	return (
 		<div className="flex min-h-dvh flex-col bg-background text-foreground">
 			<a
@@ -20,7 +22,7 @@ export default function MainLayout() {
 				<Outlet />
 			</main>
 
-			<Footer />
+			{!isAuthenticated && <Footer />}
 		</div>
 	);
 }

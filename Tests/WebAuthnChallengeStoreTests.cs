@@ -1,7 +1,7 @@
-using App.Services;
+using Ephemeris.Services;
 using Xunit;
 
-namespace App.Tests;
+namespace Ephemeris.Tests;
 
 public class WebAuthnChallengeStoreTests {
 

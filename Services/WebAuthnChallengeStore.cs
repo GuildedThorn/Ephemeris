@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 
-namespace App.Services;
+namespace Ephemeris.Services;
 
 // Short-lived store for in-flight WebAuthn ceremony options, keyed by a GUID
 // handed to the client at "begin" and returned at "finish". In-memory because

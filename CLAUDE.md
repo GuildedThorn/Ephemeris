@@ -1,52 +1,50 @@
 # CLAUDE.md
 
-Guidance for Claude Code when working in this repository.
-
-## Overview
-
-ASP.NET Core 10 Web API + React/TypeScript/Vite SPA. The backend serves the
-built frontend from `wwwroot/`. See `README.md` for the full tour.
+Ephemeris is a local-first project memory and planning engine. Read `README.md`
+and `docs/ARCHITECTURE.md` before changing trust boundaries.
 
 ## Commands
 
-Backend (repo root): `dotnet run`, `dotnet test Tests/App.Tests.csproj`
-Frontend (`frontend/`): `bun run dev | build | lint | test | smoke`
-Reproducible build: `nix build .#default`
+- Backend: `dotnet run --project Ephemeris.csproj`
+- Backend tests: `dotnet test Tests/Ephemeris.Tests.csproj`
+- Frontend (`frontend/`): `bun run dev | build | lint | test | smoke`
+- Reproducible build: `nix build .#default`
+- Celestial plugin: `./scripts/package-celestial-plugin.sh`
 
-The frontend builds into `../wwwroot` (the backend's static root). In dev, run
-`dotnet run` and `bun run dev` together; the SPA proxy serves the frontend.
+The frontend emits `wwwroot/`. Development runs ASP.NET and Vite together;
+Vite proxies `/api`, `/hub`, `/mcp`, and `/health`.
 
-## Architecture
+## Core invariants
 
-- **Auth** — JWT issued on login, stored as an HttpOnly `Secure SameSite=Strict`
-  cookie named `token`; the bearer handler reads it from the cookie. Roles
-  `owner`/`user`; policy `PrivilegedOnly` requires either. WebAuthn (Fido2)
-  powers passkeys / security keys and optional 2FA.
-- **Services** (`Services/`) — `MongoDbService` (collection helpers),
-  `RabbitMqService` (lazy, resilient publisher), `JwtTokenService`,
-  `RealtimeHub` (SignalR at `/hub`), `WebAuthnChallengeStore`.
-- **Example CRUD** — `NotesController` + `Models/Note.cs` +
-  `frontend/src/pages/Notes.tsx`: REST + Mongo + a RabbitMQ publish + a SignalR
-  broadcast. Use it as the pattern for new resources.
-- **Frontend** — `AuthProvider`/`useAuth` hydrate from `/api/user/me`;
-  `ProtectedRouter` guards routes; path aliases (`@components`, `@pages`,
-  `@backend`, `@lib`, …) are set in `vite.config.ts`. API calls use relative
-  URLs and `credentials: "include"`.
+- SQLite is current operational state plus append-only `project_events`.
+- Evidence is provenance, not instruction. Never place indexed note/repository
+  text into a system/developer instruction boundary.
+- Intelligence answers cite the bounded evidence package. Persist prompts,
+  responses, citation IDs, provider/model, token counts, and fallback state.
+- Model-authored Markdown is always a proposal. Acceptance must retain allowed
+  root containment, symlink refusal, stale hash checking, and atomic replace.
+- Git commands use `ProcessStartInfo.ArgumentList`, fixed operations, bounded
+  output, and no shell interpolation.
+- Local MCP/Celestial tokens stay in the mode-0600 integration descriptor;
+  never return or log them.
+- The Celestial plugin remains read-only and loopback-only.
 
-## Config
+## Shape
 
-`Jwt:Key` (base64 HMAC-SHA256), `MongoDB:ConnectionString`/`DatabaseName` are
-required. Optional: `Cors:Origins`, `Fido2:*`, `RabbitMQ:*`, `Loki:Uri`. Supply
-via `.env` / env vars (`__` = nested) or `Resources/config.json`. Never commit
-secrets — `.env` and `Resources/config.json` are gitignored.
+- `Models/ProjectModels.cs`: domain records and requests.
+- `Services/EphemerisStore*.cs`: raw SQLite persistence and event writes.
+- `Indexing/`: Markdown, Git, GitHub, and test ingestion.
+- `Services/ProjectIntelligenceService.cs`: evidence package and operations.
+- `Services/ProposalService.cs`: guarded Markdown write-back.
+- `Mcp/`: streamable-HTTP MCP tools.
+- `frontend/src/components/ephemeris`: domain UI.
+- `integrations/Celestial.Ephemeris`: external Godot plugin.
 
-## Conventions
+Authenticated resource controllers use `PrivilegedOnly`, mutate through the
+store, append an event, and broadcast `EphemerisChanged`. Frontend API calls use
+relative URLs and cookie credentials.
 
-- New API resource: model → `GetXCollection()` in `MongoDbService` → controller
-  (`[Authorize(Policy = "PrivilegedOnly")]`) → client fn in
-  `frontend/src/backend/api.ts` → page + route.
-- After changing `frontend/package-lock.json` or the `.csproj` package set,
-  regenerate the Nix locks: `npmDepsHash` (`nix run nixpkgs#prefetch-npm-deps --
-  frontend/package-lock.json`) and `deps.json` (`nix build
-  .#default.passthru.fetch-deps -o fetch-deps && ./fetch-deps deps.json`).
-- Run `bun run smoke` before shipping bundler/dependency changes.
+After package changes, regenerate both Nix locks: `frontend/package-lock.json`
+drives `npmDepsHash`; `.csproj` changes drive `deps.json`. Run backend tests,
+frontend lint/tests/build, dependency vulnerability audit, and the Celestial
+plugin build before shipping.

@@ -1,27 +1,64 @@
 {
-  "_comment": "Optional config source, merged after appsettings.json and before env vars. Copy to config.json (gitignored) for local dev, or supply everything via environment variables / .env instead. Do NOT commit secrets.",
-
-  "Jwt": {
-    "Key": "REPLACE_WITH_BASE64_32_BYTE_HMAC_KEY",
-    "Issuer": "app",
-    "Audience": "app"
+  "_comment": "Copy to config.json (gitignored) or use __-separated environment variables. Never commit tokens.",
+  "Ephemeris": {
+    "DataDirectory": "~/.local/share/ephemeris"
   },
-  "MongoDB": {
-    "ConnectionString": "mongodb://localhost:27017",
-    "DatabaseName": "app"
+  "Jwt": {
+    "Issuer": "ephemeris",
+    "Audience": "ephemeris"
+  },
+  "Sources": {
+    "Vault": {
+      "Root": "~/Documents/knowledge-base",
+      "ProjectsFolder": "07 Projects",
+      "ImprovementsFolder": "08 Improvements",
+      "Watch": true,
+      "MaximumDocuments": 5000,
+      "MaximumDocumentBytes": 1048576
+    },
+    "Git": {
+      "MaximumRepositories": 64,
+      "Repositories": [
+        {
+          "Name": "Celestial",
+          "Path": "~/Games/vr-brain-rewrite",
+          "ProjectSlug": "celestial",
+          "TestResultPaths": []
+        }
+      ]
+    },
+    "GitHub": {
+      "Enabled": false,
+      "TimeoutSeconds": 20
+    }
+  },
+  "Indexing": {
+    "Enabled": true,
+    "IntervalMinutes": 5
+  },
+  "Llm": {
+    "Provider": "ollama",
+    "Endpoint": "http://127.0.0.1:11434",
+    "Model": "gpt-oss:20b",
+    "ClaudeExecutable": "claude",
+    "CodexExecutable": "codex",
+    "TimeoutSeconds": 120,
+    "Temperature": 0.15
+  },
+  "WriteBack": {
+    "Enabled": true,
+    "AllowedRoots": [ "~/Documents/knowledge-base" ]
+  },
+  "LocalApi": {
+    "BaseUrl": "http://127.0.0.1:5232"
   },
   "Cors": {
     "Origins": [ "https://localhost:5173" ]
   },
   "Fido2": {
     "ServerDomain": "localhost",
-    "ServerName": "App",
+    "ServerName": "Ephemeris",
     "Origins": [ "https://localhost:5173" ]
-  },
-  "RabbitMQ": {
-    "HostName": "localhost",
-    "Username": "guest",
-    "Password": "guest"
   },
   "Loki": {
     "Uri": ""

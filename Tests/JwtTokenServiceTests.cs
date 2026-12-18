@@ -3,13 +3,13 @@ using System.Collections.Generic;
 using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Text;
-using App.Models;
-using App.Services;
+using Ephemeris.Models;
+using Ephemeris.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 using Xunit;
 
-namespace App.Tests;
+namespace Ephemeris.Tests;
 
 public class JwtTokenServiceTests {
 

@@ -1,0 +1,14 @@
+<Project Sdk="Godot.NET.Sdk/4.7.0">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>Celestial.Ephemeris</RootNamespace>
+    <AssemblyName>Celestial.Ephemeris</AssemblyName>
+    <CelestialProject Condition="'$(CelestialProject)' == ''">../../../vr-brain-rewrite/VrBrain.csproj</CelestialProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CelestialProject)" Private="false" />
+  </ItemGroup>
+</Project>

@@ -1,171 +1,228 @@
 {
-  description = "App — ASP.NET Core 10 backend + React/Vite frontend";
+  description = "Ephemeris — local-first project memory and planning engine";
 
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = { self, nixpkgs }:
-  let
-    systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
-    forAllSystems = nixpkgs.lib.genAttrs systems;
-  in
-  {
-    packages = forAllSystems (system:
-      let
-        pkgs = import nixpkgs { inherit system; };
+  outputs =
+    { self, nixpkgs }:
+    let
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
+        "aarch64-darwin"
+      ];
+      forAllSystems = nixpkgs.lib.genAttrs systems;
+    in
+    {
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          frontend = pkgs.buildNpmPackage {
+            pname = "ephemeris-frontend";
+            version = "1.0.0";
+            src = ./frontend;
 
-        frontend = pkgs.buildNpmPackage {
-          pname = "app-frontend";
-          version = "0.0.0";
-          src = ./frontend;
+            # Regenerate after changing package-lock.json:
+            #   nix run nixpkgs#prefetch-npm-deps -- frontend/package-lock.json
+            npmDepsHash = "sha256-VGCNs2IySuZ+Z0hN31U2lO8TZPxcU0QERsmc99075ZE=";
 
-          # Regenerate after changing package-lock.json:
-          #   nix run nixpkgs#prefetch-npm-deps -- frontend/package-lock.json
-          npmDepsHash = "sha256-BFqFnKnvRVqxIMsq9jPdG+9yYeAsfZWD+m1oQC/4npQ=";
-
-          # vite.config.ts writes to ../wwwroot (one level above the source root)
-          installPhase = ''
-            runHook preInstall
-            cp -r ../wwwroot $out
-            runHook postInstall
-          '';
-        };
-
-        backend = pkgs.buildDotnetModule {
-          pname = "app";
-          version = "1.0.0";
-          src = ./.;
-
-          projectFile = "App.csproj";
-
-          # Regenerate with:
-          #   nix build .#default.passthru.fetch-deps -o fetch-deps
-          #   ./fetch-deps deps.json
-          nugetDeps = ./deps.json;
-
-          dotnet-sdk = pkgs.dotnetCorePackages.sdk_10_0;
-          dotnet-runtime = pkgs.dotnetCorePackages.aspnetcore_10_0;
-
-          # The frontend is built by Nix (see above), not by the csproj's
-          # bun Exec target.
-          dotnetFlags = [ "-p:SkipFrontendBuild=true" ];
-
-          executables = [ "App" ];
-
-          # The apphost is named after the assembly, not pname — point `nix run`
-          # (and `program` consumers) at the real binary.
-          meta.mainProgram = "App";
-
-          postInstall = ''
-            mkdir -p $out/lib/app/wwwroot
-            cp -r ${frontend}/. $out/lib/app/wwwroot/
-          '';
-        };
-      in {
-        inherit frontend;
-        default = backend;
-      }
-    );
-
-    nixosModules.default = { config, lib, pkgs, ... }:
-      let
-        cfg = config.services.app;
-        appDir = "${cfg.package}/lib/app";
-      in {
-        options.services.app = {
-          enable = lib.mkEnableOption "App web app";
-
-          package = lib.mkOption {
-            type = lib.types.package;
-            default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-            description = "The App package to run.";
-          };
-
-          port = lib.mkOption {
-            type = lib.types.port;
-            default = 8080;
-            description = "Local port the app listens on (put a reverse proxy in front).";
-          };
-
-          environmentFile = lib.mkOption {
-            type = lib.types.nullOr lib.types.path;
-            default = null;
-            description = ''
-              EnvironmentFile with secrets (Jwt__Key, MongoDB__ConnectionString,
-              RabbitMQ__Password, Spotify__ClientSecret, ...). Use sops-nix or
-              agenix to provision it.
+            installPhase = ''
+              runHook preInstall
+              cp -r ../wwwroot $out
+              runHook postInstall
             '';
           };
-        };
+          backend = pkgs.buildDotnetModule {
+            pname = "ephemeris";
+            version = "1.0.0";
+            src = ./.;
+            projectFile = "Ephemeris.csproj";
 
-        config = lib.mkIf cfg.enable {
-          systemd.services.app = {
-            description = "App web app";
-            wantedBy = [ "multi-user.target" ];
-            wants = [ "network-online.target" ];
-            after = [ "network-online.target" ];
+            # Regenerate with:
+            #   nix build .#default.passthru.fetch-deps -o fetch-deps
+            #   ./fetch-deps deps.json
+            nugetDeps = ./deps.json;
+            dotnet-sdk = pkgs.dotnetCorePackages.sdk_10_0;
+            dotnet-runtime = pkgs.dotnetCorePackages.aspnetcore_10_0;
+            dotnetFlags = [ "-p:SkipFrontendBuild=true" ];
+            executables = [ "Ephemeris" ];
+            meta.mainProgram = "Ephemeris";
 
-            environment = {
-              ASPNETCORE_URLS = "http://127.0.0.1:${toString cfg.port}";
-              ASPNETCORE_ENVIRONMENT = "Production";
+            postInstall = ''
+              mkdir -p $out/lib/ephemeris/wwwroot
+              cp -r ${frontend}/. $out/lib/ephemeris/wwwroot/
+            '';
+          };
+        in
+        {
+          inherit frontend;
+          default = backend;
+        }
+      );
+
+      # Machine-level service. Use an existing user when vault/repository access
+      # is required; otherwise the service runs as a contained DynamicUser.
+      nixosModules.default =
+        {
+          config,
+          lib,
+          pkgs,
+          ...
+        }:
+        let
+          cfg = config.services.ephemeris;
+          appDir = "${cfg.package}/lib/ephemeris";
+        in
+        {
+          options.services.ephemeris = {
+            enable = lib.mkEnableOption "Ephemeris project memory";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+              description = "Ephemeris package to run.";
             };
+            port = lib.mkOption {
+              type = lib.types.port;
+              default = 5232;
+              description = "Loopback HTTP port.";
+            };
+            user = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "Existing user with vault/repository access; null uses DynamicUser.";
+            };
+            environmentFile = lib.mkOption {
+              type = lib.types.nullOr lib.types.path;
+              default = null;
+              description = "Optional environment file containing source paths and provider secrets.";
+            };
+            readWritePaths = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+              description = "Additional paths allowed for approved Markdown write-back.";
+            };
+          };
 
-            # The app resolves wwwroot/ and Resources/config.json relative to
-            # its working directory, and gallery uploads must be writable, so
-            # assemble a writable content root in the state directory. Copying
-            # never deletes, so uploaded gallery images survive redeploys.
-            preStart = ''
-              mkdir -p "$STATE_DIRECTORY/wwwroot/images/gallery" "$STATE_DIRECTORY/Resources"
-              # Drop stale top-level build files (e.g. a sitemap.xml that's since
-              # moved to a controller) so they can't shadow app routes. Only the
-              # top level — subdirectories are left alone so uploaded avatars
-              # (images/avatars) survive redeploys.
-              find "$STATE_DIRECTORY/wwwroot" -maxdepth 1 -type f -delete
-              cp -r --no-preserve=mode,ownership ${appDir}/wwwroot/. "$STATE_DIRECTORY/wwwroot/"
-              if [ ! -e "$STATE_DIRECTORY/Resources/config.json" ]; then
-                cp --no-preserve=mode,ownership ${appDir}/Resources/config.json "$STATE_DIRECTORY/Resources/"
-              fi
-            '';
-
-            serviceConfig = {
-              ExecStart = "${cfg.package}/bin/App";
-              WorkingDirectory = "/var/lib/app";
-              StateDirectory = "app";
-              DynamicUser = true;
-              Restart = "on-failure";
-              RestartSec = 5;
-            } // lib.optionalAttrs (cfg.environmentFile != null) {
-              EnvironmentFile = cfg.environmentFile;
+          config = lib.mkIf cfg.enable {
+            systemd.services.ephemeris = {
+              description = "Ephemeris project memory and planning engine";
+              wantedBy = [ "multi-user.target" ];
+              wants = [ "network-online.target" ];
+              after = [ "network-online.target" ];
+              environment = {
+                ASPNETCORE_URLS = "http://127.0.0.1:${toString cfg.port}";
+                ASPNETCORE_ENVIRONMENT = "Production";
+                Ephemeris__DataDirectory = "/var/lib/ephemeris";
+                LocalApi__BaseUrl = "http://127.0.0.1:${toString cfg.port}";
+              };
+              serviceConfig = {
+                ExecStart = "${cfg.package}/bin/Ephemeris --contentRoot ${appDir}";
+                StateDirectory = "ephemeris";
+                DynamicUser = cfg.user == null;
+                Restart = "on-failure";
+                RestartSec = 3;
+                NoNewPrivileges = true;
+                PrivateTmp = true;
+                ProtectSystem = "strict";
+                ProtectHome = "read-only";
+                ReadWritePaths = cfg.readWritePaths;
+              }
+              // lib.optionalAttrs (cfg.user != null) { User = cfg.user; }
+              // lib.optionalAttrs (cfg.environmentFile != null) {
+                EnvironmentFile = cfg.environmentFile;
+              };
             };
           };
         };
-      };
 
-    devShells = forAllSystems (system:
-      let
-        pkgs = import nixpkgs { inherit system; };
-      in {
-        default = pkgs.mkShell {
-          name = "dotnet9-shell";
-
-          buildInputs = [
-            pkgs.dotnetCorePackages.sdk_10_0
-            pkgs.git
-            pkgs.nuget
-            pkgs.bind
-            pkgs.bun
-            pkgs.nodejs_24
-            pkgs.mkcert      # locally-trusted dev TLS certs for the Vite dev server
-            pkgs.nssTools    # certutil — lets `mkcert -install` trust the CA in Firefox
-          ];
-
-          shellHook = ''
-            echo "🚀 Entered .NET 9 dev shell"
-            dotnet --version
-          '';
+      # Recommended local deployment: an ordinary user service naturally sees
+      # the user's Obsidian vault, Git repositories, and Celestial descriptor.
+      homeManagerModules.default =
+        {
+          config,
+          lib,
+          pkgs,
+          ...
+        }:
+        let
+          cfg = config.services.ephemeris;
+        in
+        {
+          options.services.ephemeris = {
+            enable = lib.mkEnableOption "Ephemeris user service";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+            };
+            port = lib.mkOption {
+              type = lib.types.port;
+              default = 5232;
+            };
+            dataDirectory = lib.mkOption {
+              type = lib.types.str;
+              default = "${config.xdg.dataHome}/ephemeris";
+            };
+            vaultRoot = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = "${config.home.homeDirectory}/Documents/knowledge-base";
+            };
+            environmentFile = lib.mkOption {
+              type = lib.types.nullOr lib.types.path;
+              default = null;
+            };
+          };
+          config = lib.mkIf cfg.enable {
+            systemd.user.services.ephemeris = {
+              Unit = {
+                Description = "Ephemeris project memory and planning engine";
+                After = [ "network-online.target" ];
+              };
+              Install.WantedBy = [ "default.target" ];
+              Service = {
+                ExecStart = "${cfg.package}/bin/Ephemeris --contentRoot ${cfg.package}/lib/ephemeris";
+                Restart = "on-failure";
+                RestartSec = 3;
+                Environment = [
+                  "ASPNETCORE_URLS=http://127.0.0.1:${toString cfg.port}"
+                  "ASPNETCORE_ENVIRONMENT=Production"
+                  "Ephemeris__DataDirectory=${cfg.dataDirectory}"
+                  "LocalApi__BaseUrl=http://127.0.0.1:${toString cfg.port}"
+                ]
+                ++ lib.optional (cfg.vaultRoot != null) "Sources__Vault__Root=${cfg.vaultRoot}";
+              }
+              // lib.optionalAttrs (cfg.environmentFile != null) {
+                EnvironmentFile = cfg.environmentFile;
+              };
+            };
+          };
         };
-      }
-    );
-  };
+
+      devShells = forAllSystems (
+        system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        {
+          default = pkgs.mkShell {
+            name = "ephemeris-dev";
+            buildInputs = [
+              pkgs.dotnetCorePackages.sdk_10_0
+              pkgs.git
+              pkgs.nuget
+              pkgs.bun
+              pkgs.nodejs_24
+              pkgs.sqlite
+              pkgs.mkcert
+              pkgs.nssTools
+            ];
+            shellHook = ''
+              echo "Entered Ephemeris development shell"
+              dotnet --version
+            '';
+          };
+        }
+      );
+    };
 }

@@ -7,13 +7,12 @@ using System.Text;
 using System.Threading.Tasks;
 using Fido2NetLib;
 using Fido2NetLib.Objects;
-using App.Models;
-using App.Services;
+using Ephemeris.Models;
+using Ephemeris.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using MongoDB.Driver;
 
-namespace App.Controllers;
+namespace Ephemeris.Controllers;
 
 // WebAuthn / FIDO2 (YubiKey) ceremonies. Credentials are registered as
 // discoverable (resident) keys, so the same key works for BOTH passwordless
@@ -28,12 +27,9 @@ namespace App.Controllers;
 [Route("/api/[controller]")]
 public class WebAuthnController(
     IFido2 fido2,
-    MongoDbService mongo,
+    EphemerisStore store,
     WebAuthnChallengeStore challenges,
     JwtTokenService tokens) : ControllerBase {
-
-    private IMongoCollection<WebAuthnCredential> Creds =>
-        mongo.GetWebAuthnCredentialCollection();
 
     private string? CurrentUsername =>
         User.FindFirst("name")?.Value ?? User.Identity?.Name;
@@ -52,11 +48,10 @@ public class WebAuthnController(
         var username = CurrentUsername;
         if (string.IsNullOrEmpty(username)) return Unauthorized();
 
-        var user = await mongo.GetUserCollection()
-            .Find(u => u.Username == username).FirstOrDefaultAsync();
+        var user = await store.FindUserByUsernameAsync(username);
         if (user == null) return Unauthorized();
 
-        var existing = await Creds.Find(c => c.UserId == user.Id).ToListAsync();
+        var existing = await store.ListCredentialsAsync(user.Id);
         var excludeCredentials = existing
             .Select(c => new PublicKeyCredentialDescriptor(c.CredentialId))
             .ToList();
@@ -91,14 +86,13 @@ public class WebAuthnController(
         if (entry is null) return BadRequest("Registration challenge expired — try again.");
 
         var username = CurrentUsername;
-        var user = await mongo.GetUserCollection()
-            .Find(u => u.Username == username).FirstOrDefaultAsync();
+        var user = await store.FindUserByUsernameAsync(username ?? string.Empty);
         if (user == null) return Unauthorized();
 
         var options = CredentialCreateOptions.FromJson(entry.Value.OptionsJson);
 
         IsCredentialIdUniqueToUserAsyncDelegate isUnique = async (args, _) => {
-            var exists = await Creds.Find(c => c.CredentialId == args.CredentialId).AnyAsync();
+            var exists = await store.CredentialExistsAsync(args.CredentialId);
             return !exists;
         };
 
@@ -123,7 +117,7 @@ public class WebAuthnController(
                 ? "Security key"
                 : body.Nickname.Trim(),
         };
-        await Creds.InsertOneAsync(cred);
+        await store.InsertCredentialAsync(cred);
 
         return Ok(new { ok = true });
     }
@@ -146,10 +140,9 @@ public class WebAuthnController(
         var username = body?.Username?.Trim();
 
         if (!string.IsNullOrEmpty(username)) {
-            var user = await mongo.GetUserCollection()
-                .Find(u => u.Username == username).FirstOrDefaultAsync();
+            var user = await store.FindUserByUsernameAsync(username);
             if (user != null) {
-                var creds = await Creds.Find(c => c.UserId == user.Id).ToListAsync();
+                var creds = await store.ListCredentialsAsync(user.Id);
                 allowed = creds
                     .Select(c => new PublicKeyCredentialDescriptor(c.CredentialId))
                     .ToList();
@@ -175,12 +168,11 @@ public class WebAuthnController(
         var options = AssertionOptions.FromJson(entry.Value.OptionsJson);
 
         // .Id is the base64url string; .RawId is the credential id bytes we stored.
-        var stored = await Creds
-            .Find(c => c.CredentialId == body.Response.RawId).FirstOrDefaultAsync();
+        var stored = await store.FindCredentialByRawIdAsync(body.Response.RawId);
         if (stored == null) return Unauthorized("Unknown security key.");
 
         IsUserHandleOwnerOfCredentialIdAsync isOwner = async (args, _) => {
-            var c = await Creds.Find(x => x.CredentialId == args.CredentialId).FirstOrDefaultAsync();
+            var c = await store.FindCredentialByRawIdAsync(args.CredentialId);
             return c != null && c.UserHandle.SequenceEqual(args.UserHandle);
         };
 
@@ -195,10 +187,9 @@ public class WebAuthnController(
         // VERIFY: counter property may be `SignCount` or `Counter` in your version.
         stored.SignCount = result.SignCount;
         stored.LastUsedAt = DateTime.UtcNow;
-        await Creds.ReplaceOneAsync(c => c.Id == stored.Id, stored);
+        await store.UpdateCredentialAsync(stored);
 
-        var user = await mongo.GetUserCollection()
-            .Find(u => u.Id == stored.UserId).FirstOrDefaultAsync();
+        var user = await store.FindUserByIdAsync(stored.UserId);
         if (user == null) return Unauthorized();
 
         tokens.IssueCookie(Response, user);
@@ -210,12 +201,10 @@ public class WebAuthnController(
     [Authorize]
     [HttpGet("credentials")]
     public async Task<IActionResult> ListCredentials() {
-        var user = await mongo.GetUserCollection()
-            .Find(u => u.Username == CurrentUsername).FirstOrDefaultAsync();
+        var user = await store.FindUserByUsernameAsync(CurrentUsername ?? string.Empty);
         if (user == null) return Unauthorized();
 
-        var creds = await Creds.Find(c => c.UserId == user.Id)
-            .SortByDescending(c => c.CreatedAt).ToListAsync();
+        var creds = await store.ListCredentialsAsync(user.Id);
 
         return Ok(creds.Select(c => new {
             id = c.Id,
@@ -228,20 +217,17 @@ public class WebAuthnController(
     [Authorize]
     [HttpDelete("credentials/{id}")]
     public async Task<IActionResult> DeleteCredential(string id) {
-        var user = await mongo.GetUserCollection()
-            .Find(u => u.Username == CurrentUsername).FirstOrDefaultAsync();
+        var user = await store.FindUserByUsernameAsync(CurrentUsername ?? string.Empty);
         if (user == null) return Unauthorized();
 
-        var result = await Creds.DeleteOneAsync(c => c.Id == id && c.UserId == user.Id);
-        if (result.DeletedCount == 0) return NotFound();
+        if (!await store.DeleteCredentialAsync(id, user.Id)) return NotFound();
 
         // Never leave a user locked out: if that was their last key, turn 2FA off.
         if (user.TwoFactorEnabled) {
-            var hasKeys = await Creds.Find(c => c.UserId == user.Id).AnyAsync();
+            var hasKeys = await store.HasCredentialsAsync(user.Id);
             if (!hasKeys) {
-                await mongo.GetUserCollection().UpdateOneAsync(
-                    u => u.Id == user.Id,
-                    Builders<User>.Update.Set(u => u.TwoFactorEnabled, false));
+                user.TwoFactorEnabled = false;
+                await store.UpdateUserAsync(user);
             }
         }
 
@@ -257,30 +243,27 @@ public class WebAuthnController(
     [Authorize]
     [HttpGet("two-factor")]
     public async Task<IActionResult> GetTwoFactor() {
-        var user = await mongo.GetUserCollection()
-            .Find(u => u.Username == CurrentUsername).FirstOrDefaultAsync();
+        var user = await store.FindUserByUsernameAsync(CurrentUsername ?? string.Empty);
         if (user == null) return Unauthorized();
 
-        var hasKeys = await Creds.Find(c => c.UserId == user.Id).AnyAsync();
+        var hasKeys = await store.HasCredentialsAsync(user.Id);
         return Ok(new { enabled = user.TwoFactorEnabled, hasKeys });
     }
 
     [Authorize]
     [HttpPost("two-factor")]
     public async Task<IActionResult> SetTwoFactor([FromBody] TwoFactorRequest body) {
-        var user = await mongo.GetUserCollection()
-            .Find(u => u.Username == CurrentUsername).FirstOrDefaultAsync();
+        var user = await store.FindUserByUsernameAsync(CurrentUsername ?? string.Empty);
         if (user == null) return Unauthorized();
 
         if (body.Enabled) {
-            var hasKeys = await Creds.Find(c => c.UserId == user.Id).AnyAsync();
+            var hasKeys = await store.HasCredentialsAsync(user.Id);
             if (!hasKeys)
                 return BadRequest("Register a security key before enabling 2FA.");
         }
 
-        await mongo.GetUserCollection().UpdateOneAsync(
-            u => u.Id == user.Id,
-            Builders<User>.Update.Set(u => u.TwoFactorEnabled, body.Enabled));
+        user.TwoFactorEnabled = body.Enabled;
+        await store.UpdateUserAsync(user);
 
         return Ok(new { ok = true, enabled = body.Enabled });
     }

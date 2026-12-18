@@ -15,11 +15,11 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - name: Restore
-        run: dotnet restore App.csproj
+        run: dotnet restore Ephemeris.csproj
       - name: Build
-        run: dotnet build App.csproj -c Release --no-restore
+        run: dotnet build Ephemeris.csproj -c Release --no-restore -p:SkipFrontendBuild=true
       - name: Test
-        run: dotnet test Tests/App.Tests.csproj -c Release
+        run: dotnet test Tests/Ephemeris.Tests.csproj -c Release
 
   frontend:
     name: Frontend (bun)
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - name: Install
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: Lint
         run: bun run lint
       - name: Unit tests

@@ -14,7 +14,7 @@ on:
     branches: [main]
     paths:
       - "frontend/package-lock.json"
-      - "App.csproj"
+      - "Ephemeris.csproj"
       - "deps.json"
       - "flake.nix"
   workflow_dispatch:

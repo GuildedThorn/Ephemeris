@@ -12,7 +12,12 @@ import App from "@pages/App"; // landing page loads eagerly (most-visited route)
 // Everything else is code-split so a route only ships its own JS.
 const Login = lazy(() => import("@pages/Login"));
 const Register = lazy(() => import("@pages/Register"));
-const Notes = lazy(() => import("@pages/Notes"));
+const Dashboard = lazy(() => import("@pages/Dashboard"));
+const Pulse = lazy(() => import("@pages/Pulse"));
+const Projects = lazy(() => import("@pages/Projects"));
+const ProjectWorkspace = lazy(() => import("@pages/ProjectWorkspace"));
+const Proposals = lazy(() => import("@pages/Proposals"));
+const Sources = lazy(() => import("@pages/Sources"));
 const Settings = lazy(() => import("@pages/Settings"));
 const NotFound = lazy(() => import("@pages/NotFound"));
 
@@ -26,7 +31,12 @@ export const router = createBrowserRouter(
 
 			{/* Authenticated */}
 			<Route element={<ProtectedRouter />}>
-				<Route path="notes" element={<Notes />} />
+				<Route path="dashboard" element={<Dashboard />} />
+				<Route path="pulse" element={<Pulse />} />
+				<Route path="projects" element={<Projects />} />
+				<Route path="projects/:id" element={<ProjectWorkspace />} />
+				<Route path="proposals" element={<Proposals />} />
+				<Route path="sources" element={<Sources />} />
 				<Route path="settings" element={<Settings />} />
 			</Route>
 

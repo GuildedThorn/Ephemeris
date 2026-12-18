@@ -1,6 +1,6 @@
 using System;
 
-namespace App.Models;
+namespace Ephemeris.Models;
 
 // A registered WebAuthn / FIDO2 authenticator (e.g. a YubiKey) bound to a user.
 public class WebAuthnCredential {

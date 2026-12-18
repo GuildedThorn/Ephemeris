@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 
-namespace App.Models;
+namespace Ephemeris.Models;
 
 public class User {
     public required string Id { get; set; }     

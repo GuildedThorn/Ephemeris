@@ -21,10 +21,8 @@ const hasMkcert = fs.existsSync(certKey) && fs.existsSync(certCrt);
 
 const frontendRoutePatterns = [
   /^\/$/,
-  /^\/(?:login|register|contact|net|stream|privacy|cookies|resume|projects|uses|settings|inbox|guestbook|radio)\/?$/,
-  /^\/tools(?:\/[^/]+)?\/?$/,
-  /^\/blog\/(?:pages(?:\/[^/]+)?|upload)\/?$/,
-  /^\/gallery\/(?:images(?:\/[^/]+)?|upload)\/?$/,
+  /^\/(?:login|register|dashboard|pulse|proposals|sources|settings)\/?$/,
+  /^\/projects(?:\/[^/]+)?\/?$/,
 ];
 
 function isFrontendRoute(pathname: string) {
@@ -32,7 +30,7 @@ function isFrontendRoute(pathname: string) {
 }
 
 function isProxyRoute(pathname: string) {
-  return ['/api', '/chathub', '/radiohub', '/images', '/health'].some(
+  return ['/api', '/hub', '/mcp', '/health'].some(
     (route) => pathname === route || pathname.startsWith(`${route}/`)
   );
 }
@@ -85,14 +83,15 @@ export default defineConfig({
     ...(hasMkcert
       ? { https: { key: fs.readFileSync(certKey), cert: fs.readFileSync(certCrt) } }
       : {}),
-    // Dev: proxy API / SignalR / uploaded images to the .NET backend so the
-    // SPA at https://localhost:5173 is fully functional (auth cookies, uploads).
+    // Dev: proxy API and integrations to the same loopback HTTP endpoint used
+    // by the generated Celestial/MCP descriptor. The browser still talks only
+    // to the HTTPS Vite origin, so secure auth cookies work without requiring
+    // the backend development certificate to be trusted.
     proxy: {
-      '/api': { target: 'https://localhost:7101', changeOrigin: true, secure: false },
-      '/chathub': { target: 'https://localhost:7101', changeOrigin: true, secure: false, ws: true },
-      '/radiohub': { target: 'https://localhost:7101', changeOrigin: true, secure: false, ws: true },
-      '/images': { target: 'https://localhost:7101', changeOrigin: true, secure: false },
-      '/health': { target: 'https://localhost:7101', changeOrigin: true, secure: false },
+      '/api': { target: 'http://127.0.0.1:5232', changeOrigin: true },
+      '/hub': { target: 'http://127.0.0.1:5232', changeOrigin: true, ws: true },
+      '/mcp': { target: 'http://127.0.0.1:5232', changeOrigin: true },
+      '/health': { target: 'http://127.0.0.1:5232', changeOrigin: true },
     },
   },
   build: {

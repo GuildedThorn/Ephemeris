@@ -21,6 +21,12 @@ export function getStoredTheme(): Theme {
 export function applyTheme(theme: Theme) {
 	document.documentElement.style.colorScheme =
 		theme === "system" ? "light dark" : theme;
+	const systemDark = typeof window.matchMedia === "function"
+		&& window.matchMedia("(prefers-color-scheme: dark)").matches;
+	document.documentElement.classList.toggle(
+		"dark",
+		theme === "dark" || (theme === "system" && systemDark),
+	);
 }
 
 export function setTheme(theme: Theme) {

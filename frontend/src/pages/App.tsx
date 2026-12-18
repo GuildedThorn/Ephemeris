@@ -1,54 +1,20 @@
-import { useNavigate } from "react-router-dom";
+import { Navigate, Link } from "react-router-dom";
+import { ArrowRight, BookOpenCheck, BrainCircuit, FileDiff, Orbit, Radar, Route, Sparkles } from "lucide-react";
 import { useAuth } from "@components/AuthContext";
 import { Button } from "@components/ui/Button";
 
-const stack = [
-	"ASP.NET Core 10 API",
-	"React + TypeScript + Vite",
-	"Tailwind CSS",
-	"MongoDB",
-	"JWT cookie + WebAuthn auth",
-	"SignalR realtime",
-	"RabbitMQ messaging",
-	"Nix flake · Docker · CI",
-];
-
 export default function App() {
 	const { isAuthenticated, loading } = useAuth();
-	const navigate = useNavigate();
-
-	return (
-		<div className="mx-auto max-w-3xl px-4 py-16 text-center">
-			<h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl">
-				Full-stack starter
-			</h1>
-			<p className="mx-auto mt-4 max-w-xl text-lg text-muted-foreground">
-				An ASP.NET Core 10 + React template wired with auth, MongoDB, realtime,
-				and a flake-native deploy. Register an account and open{" "}
-				<span className="font-medium text-foreground">Notes</span> to see the
-				example CRUD (REST + SignalR live updates) in action.
-			</p>
-
-			<div className="mt-8 flex justify-center gap-3">
-				{!loading && isAuthenticated ? (
-					<Button onClick={() => navigate("/notes")}>Open Notes</Button>
-				) : (
-					<>
-						<Button onClick={() => navigate("/register")}>Get started</Button>
-						<Button variant="outline" onClick={() => navigate("/login")}>
-							Login
-						</Button>
-					</>
-				)}
-			</div>
-
-			<ul className="mx-auto mt-12 grid max-w-xl grid-cols-2 gap-2 text-left text-sm">
-				{stack.map((s) => (
-					<li key={s} className="rounded-lg border border-border bg-card px-3 py-2">
-						{s}
-					</li>
-				))}
-			</ul>
-		</div>
-	);
+	if (!loading && isAuthenticated) return <Navigate to="/dashboard" replace />;
+	return <div className="relative overflow-hidden"><div className="pointer-events-none absolute inset-x-0 top-0 h-[760px] bg-[radial-gradient(circle_at_50%_10%,rgb(99_102_241_/_0.18),transparent_52%)]" />
+		<section className="page relative grid min-h-[76vh] items-center gap-14 py-16 lg:grid-cols-[1.08fr_0.92fr] lg:py-24"><div className="text-left"><div className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/8 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-primary"><Sparkles className="h-3.5 w-3.5" /> LLM-native operational memory</div><h1 className="max-w-4xl text-5xl font-semibold leading-[0.98] tracking-[-0.06em] sm:text-6xl xl:text-7xl">Know where every project has been.<span className="block bg-gradient-to-r from-indigo-500 via-sky-400 to-cyan-400 bg-clip-text text-transparent">Calculate where it goes next.</span></h1><p className="mt-7 max-w-2xl text-base leading-7 text-muted-foreground sm:text-lg">Ephemeris turns notes, repositories, tests, decisions, and agent sessions into a durable project graph—then acts as your evidence-backed chief of staff.</p><div className="mt-8 flex flex-wrap gap-3"><Link to="/register"><Button size="lg">Build project memory <ArrowRight className="h-4 w-4" /></Button></Link><Link to="/login"><Button size="lg" variant="outline">Open Ephemeris</Button></Link></div><div className="mt-10 flex flex-wrap gap-x-6 gap-y-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground"><span>Local-first</span><span>SQLite history</span><span>Proposal-only writes</span><span>MCP native</span></div></div>
+			<div className="relative mx-auto aspect-square w-full max-w-[520px]" aria-hidden="true"><div className="absolute inset-[4%] rounded-full border border-dashed border-indigo-400/15" /><div className="absolute inset-[18%] rounded-full border border-sky-400/20" /><div className="absolute inset-[33%] rounded-full border border-cyan-400/20" /><div className="absolute inset-[43%] flex items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-sky-400 shadow-[0_0_70px_rgb(99_102_241_/_0.42)]"><Orbit className="h-12 w-12 text-white" /></div><div className="orbit-body left-[47%] top-[2%]"><span className="bg-amber-300" /><strong>Decision</strong></div><div className="orbit-body right-[1%] top-[45%]"><span className="bg-cyan-300" /><strong>Milestone</strong></div><div className="orbit-body bottom-[8%] left-[18%]"><span className="bg-rose-400" /><strong>Blocker</strong></div><div className="absolute left-[7%] top-[28%] w-44 rounded-xl border border-white/10 bg-[#0a1020]/95 p-3 text-left text-slate-200 shadow-xl backdrop-blur"><div className="font-mono text-[8px] uppercase tracking-wider text-cyan-300">Next action</div><div className="mt-2 text-[11px] font-medium">Finish the evidence reconciliation boundary</div><div className="mt-3 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full w-3/4 bg-cyan-300" /></div></div><div className="absolute bottom-[9%] right-[2%] w-40 rounded-xl border border-white/10 bg-[#0a1020]/95 p-3 text-left text-slate-200 shadow-xl backdrop-blur"><div className="flex items-center gap-2 font-mono text-[8px] uppercase tracking-wider text-emerald-300"><Radar className="h-3 w-3" /> Evidence live</div><div className="mt-2 text-xl font-semibold">147</div><div className="text-[9px] text-slate-400">notes · commits · tests</div></div></div>
+		</section>
+		<section className="border-y border-border bg-card/50"><div className="page grid gap-4 py-10 md:grid-cols-2 xl:grid-cols-4">{[
+			{ icon: BookOpenCheck, title: "Durable project graph", copy: "Goals, milestones, tasks, decisions, risks, blockers, artifacts, and dependencies survive every chat." },
+			{ icon: BrainCircuit, title: "Chief of staff operations", copy: "Brief, plan, reconcile, rank next actions, or package context for a coding agent." },
+			{ icon: FileDiff, title: "Permissioned mutation", copy: "Every LLM write is an inspectable Markdown diff with stale-file and path-containment guards." },
+			{ icon: Route, title: "Celestial navigation", copy: "Project systems flow into Celestial as stars, planets, flight paths, eclipses, and spacecraft." },
+		].map(({ icon: Icon, title, copy }) => <article key={title} className="rounded-2xl border border-border bg-background p-5 text-left shadow-sm"><div className="inline-flex rounded-xl bg-primary/10 p-2.5 text-primary"><Icon className="h-5 w-5" /></div><h2 className="mt-5 text-sm font-semibold">{title}</h2><p className="mt-2 text-xs leading-5 text-muted-foreground">{copy}</p></article>)}</div></section>
+	</div>;
 }

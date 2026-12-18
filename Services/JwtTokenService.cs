@@ -2,12 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using App.Models;
+using Ephemeris.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 
-namespace App.Services;
+namespace Ephemeris.Services;
 
 // Issues the same JWT cookie that password login uses, so alternative auth
 // paths (WebAuthn / YubiKey) can log a user in identically. Mirrors

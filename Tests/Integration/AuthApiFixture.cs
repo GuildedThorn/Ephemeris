@@ -1,57 +1,63 @@
-using System;
 using System.Text;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Testcontainers.MongoDb;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
-namespace App.Tests.Integration;
+namespace Ephemeris.Tests.Integration;
 
-// Boots the REAL application (full middleware pipeline + controllers) via
-// WebApplicationFactory, backed by an ephemeral MongoDB started with
-// Testcontainers. Requires Docker to be running.
-//
-// Config that Program.cs reads at startup is supplied through environment
-// variables (AddEnvironmentVariables is in the config chain).
-public sealed class AuthApiFixture : IAsyncLifetime {
+// Every integration test boots the real middleware/controller pipeline against
+// a private SQLite database. No Docker daemon or external service is required.
+public sealed class AuthApiFixture : IAsyncLifetime
+{
+    public string RootPath { get; } = Path.Combine(
+        Path.GetTempPath(), "ephemeris-tests-" + Guid.NewGuid().ToString("N"));
+    public string DataPath => Path.Combine(RootPath, "data");
+    public string VaultPath => Path.Combine(RootPath, "vault");
+    public WebApplicationFactory<Program> Factory { get; private set; } = null!;
 
-    private MongoDbContainer? _mongo;
+    public Task InitializeAsync()
+    {
+        Directory.CreateDirectory(DataPath);
+        Directory.CreateDirectory(Path.Combine(VaultPath, "07 Projects"));
+        Directory.CreateDirectory(Path.Combine(VaultPath, "08 Improvements"));
 
-    public bool DockerAvailable { get; private set; }
-    public WebApplicationFactory<Program>? Factory { get; private set; }
+        var values = new Dictionary<string, string?>
+        {
+            ["Ephemeris:DataDirectory"] = DataPath,
+            ["Sources:Vault:Root"] = VaultPath,
+            ["Indexing:Enabled"] = "false",
+            ["WriteBack:Enabled"] = "true",
+            ["Jwt:Key"] = Convert.ToBase64String(
+                Encoding.UTF8.GetBytes("integration-test-signing-key-32bytes!!")),
+            ["Jwt:Issuer"] = "test-issuer",
+            ["Jwt:Audience"] = "test-audience",
+            ["Loki:Uri"] = string.Empty,
+        };
+        Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(values));
+        });
 
-    public async Task InitializeAsync() {
-        try {
-            _mongo = new MongoDbBuilder().WithImage("mongo:7.0").Build();
-            await _mongo.StartAsync();
-            DockerAvailable = true;
-        } catch {
-            // No Docker daemon (e.g. local dev without Docker) — the integration
-            // tests Skip instead of failing. CI runners have Docker.
-            DockerAvailable = false;
-            return;
-        }
-
-        Environment.SetEnvironmentVariable("MongoDB__ConnectionString", _mongo.GetConnectionString());
-        Environment.SetEnvironmentVariable("MongoDB__DatabaseName", "app_test");
-        Environment.SetEnvironmentVariable(
-            "Jwt__Key",
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("integration-test-signing-key-32bytes!!")));
-        Environment.SetEnvironmentVariable("Jwt__Issuer", "test-issuer");
-        Environment.SetEnvironmentVariable("Jwt__Audience", "test-audience");
-        Environment.SetEnvironmentVariable("Loki__Uri", "http://localhost:3100");
-
-        Factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
-
-        // Force the host to build now so failures surface in setup, not mid-test.
         _ = Factory.Services;
+        return Task.CompletedTask;
     }
 
-    public async Task DisposeAsync() {
-        if (Factory is not null) await Factory.DisposeAsync();
-        if (_mongo is not null) await _mongo.DisposeAsync();
+    public HttpClient NewClient() => Factory.CreateClient(new WebApplicationFactoryClientOptions
+    {
+        BaseAddress = new Uri("https://localhost"),
+        HandleCookies = true,
+        AllowAutoRedirect = false,
+    });
+
+    public async Task DisposeAsync()
+    {
+        await Factory.DisposeAsync();
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(RootPath)) Directory.Delete(RootPath, recursive: true);
     }
 }
 

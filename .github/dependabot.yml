@@ -2,7 +2,7 @@
 # https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 version: 2
 updates:
-  # .NET backend (App.csproj)
+  # .NET backend (Ephemeris.csproj)
   - package-ecosystem: "nuget"
     directory: "/"
     schedule:

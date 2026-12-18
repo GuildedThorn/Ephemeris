@@ -1,6 +1,9 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
-using App.Services;
+using Ephemeris.Indexing;
+using Ephemeris.Mcp;
+using Ephemeris.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
@@ -9,60 +12,66 @@ using Microsoft.IdentityModel.Tokens;
 using Serilog;
 using Serilog.Sinks.Grafana.Loki;
 
-// ---------- Load env first ----------
-// Optional: container / CI / flake deploys supply real environment variables
-// directly, so don't crash when there's no .env file on disk.
+// Local development may use a private .env file. Production, CI, and NixOS
+// deployments can provide the same values through ordinary environment vars.
 if (File.Exists(".env")) DotNetEnv.Env.Load(".env");
 
 var builder = WebApplication.CreateBuilder(args);
-var services = builder.Services;
-
-// Config sources: appsettings.json (SDK default) + optional Resources/config.json + env vars.
 builder.Configuration
     .SetBasePath(AppContext.BaseDirectory)
     .AddJsonFile("Resources/config.json", optional: true, reloadOnChange: true)
     .AddEnvironmentVariables();
-var configuration = builder.Configuration;
 
-// ---------- Logging ----------
-// Console always; ship to Grafana Loki only when Loki:Uri is configured.
+IConfiguration configuration = builder.Configuration;
+IServiceCollection services = builder.Services;
+
+// Console logs are always available. Loki is an optional observability sink,
+// never a runtime dependency.
 var logConfig = new LoggerConfiguration()
     .MinimumLevel.Information()
     .Enrich.FromLogContext()
     .WriteTo.Console(
         outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}");
-
-var lokiUri = configuration["Loki:Uri"];
-if (!string.IsNullOrWhiteSpace(lokiUri)) {
-    logConfig = logConfig.WriteTo.GrafanaLoki(lokiUri, labels: [
-        new LokiLabel { Key = "app", Value = "app" },
+string? lokiUri = configuration["Loki:Uri"];
+if (!string.IsNullOrWhiteSpace(lokiUri))
+{
+    logConfig = logConfig.WriteTo.GrafanaLoki(lokiUri, labels:
+    [
+        new LokiLabel { Key = "app", Value = "ephemeris" },
         new LokiLabel { Key = "env", Value = builder.Environment.EnvironmentName },
     ]);
 }
 Log.Logger = logConfig.CreateLogger();
 builder.Host.UseSerilog();
 
-// ---------- Services ----------
+services.AddSingleton<EphemerisPaths>();
 services.AddHttpClient();
-services.AddControllers();
+services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.Converters.Add(
+            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    });
 services.AddEndpointsApiExplorer();
 services.AddSwaggerGen();
 services.AddHealthChecks();
 services.AddHttpContextAccessor();
 
-// ---- JWT signing key (base64-encoded HMAC-SHA256 key) ----
-var keyBytes = Convert.FromBase64String(
-    configuration["Jwt:Key"]
-    ?? throw new InvalidOperationException("Jwt:Key not configured (base64 HMAC-SHA256 key)."));
-var key = new SymmetricSecurityKey(keyBytes);
-services.AddSingleton(key);
-services.AddSingleton(new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+// Resolve paths and credentials lazily. WebApplicationFactory and deployment
+// hosts can still add final configuration sources after Program begins, without
+// accidentally opening the user's default database.
+services.AddSingleton<SymmetricSecurityKey>(provider => CreateSigningKey(
+    provider.GetRequiredService<EphemerisPaths>(),
+    provider.GetRequiredService<IConfiguration>()));
+services.AddSingleton<SigningCredentials>(provider => new SigningCredentials(
+    provider.GetRequiredService<SymmetricSecurityKey>(),
+    SecurityAlgorithms.HmacSha256));
 
-// ---- CORS ----
-// Dev defaults to the Vite server; override with Cors:Origins in config/env.
-var corsOrigins = configuration.GetSection("Cors:Origins").Get<string[]>()
+string[] corsOrigins = configuration.GetSection("Cors:Origins").Get<string[]>()
     ?? ["https://localhost:5173"];
-services.AddCors(options => {
+services.AddCors(options =>
+{
     options.AddPolicy("AllowFrontend", policy => policy
         .WithOrigins(corsOrigins)
         .AllowAnyHeader()
@@ -70,126 +79,153 @@ services.AddCors(options => {
         .AllowCredentials());
 });
 
-// ---- Auth ----
 services.AddAuthorizationBuilder()
-    .AddPolicy("PrivilegedOnly", p => p.RequireRole("owner", "user"));
-
-services.AddAuthentication(options => {
+    .AddPolicy("PrivilegedOnly", policy => policy.RequireRole("owner", "user"));
+services.AddAuthentication(options =>
+    {
         options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
         options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
     })
-    .AddJwtBearer(options => {
-        options.TokenValidationParameters = new TokenValidationParameters {
+    .AddJwtBearer();
+services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<SymmetricSecurityKey, IConfiguration>((options, signingKey, authConfiguration) =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
             ValidateIssuer = true,
             ValidateAudience = true,
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
-            ValidIssuer = configuration["Jwt:Issuer"],
-            ValidAudience = configuration["Jwt:Audience"],
-            IssuerSigningKey = key,
+            ValidIssuer = authConfiguration["Jwt:Issuer"] ?? "ephemeris",
+            ValidAudience = authConfiguration["Jwt:Audience"] ?? "ephemeris",
+            IssuerSigningKey = signingKey,
             NameClaimType = "name",
+            ClockSkew = TimeSpan.FromSeconds(30),
         };
-        // Read the JWT from the HttpOnly "token" cookie the auth endpoints set.
-        options.Events = new JwtBearerEvents {
-            OnMessageReceived = ctx => {
-                if (ctx.Request.Cookies.TryGetValue("token", out var token))
-                    ctx.Token = token;
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                if (context.Request.Cookies.TryGetValue("token", out string? token))
+                    context.Token = token;
                 return Task.CompletedTask;
             },
         };
     });
 
-// ---- SignalR ----
-services.AddSignalR(opts => opts.EnableDetailedErrors = builder.Environment.IsDevelopment())
-    .AddJsonProtocol(opts => opts.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase);
+services.AddSignalR(options =>
+        options.EnableDetailedErrors = builder.Environment.IsDevelopment())
+    .AddJsonProtocol(options =>
+    {
+        options.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+        options.PayloadSerializerOptions.Converters.Add(
+            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+    });
 
-// ---- App services ----
-services.AddSingleton<MongoDbService>();
-services.AddSingleton<RabbitMqService>();
+// Ephemeris core: durable graph, ingestion, intelligence, proposals, and the
+// local integration credential shared by MCP and Celestial.
+services.AddSingleton<EphemerisStore>();
+services.AddSingleton<ProjectQueryService>();
+services.AddSingleton<VaultIndexer>();
+services.AddSingleton<GitRepositoryIndexer>();
+services.AddSingleton<GitHubIndexer>();
+services.AddSingleton<IndexCoordinator>();
+services.AddSingleton<IndexingWorker>();
+services.AddHostedService(provider => provider.GetRequiredService<IndexingWorker>());
+services.AddSingleton<LlmSettingsStore>();
+services.AddSingleton<ILlmCommandRunner, LlmCommandRunner>();
+services.AddSingleton<LlmProviderRouter>();
+services.AddSingleton<ILlmProvider>(provider => provider.GetRequiredService<LlmProviderRouter>());
+services.AddSingleton<ProposalService>();
+services.AddSingleton<ProjectIntelligenceService>();
+services.AddSingleton<PulseService>();
+services.AddSingleton<LocalApiTokenService>();
 services.AddSingleton<JwtTokenService>();
 
-// ---- WebAuthn / FIDO2 (passkeys, security keys) ----
-// RP ID must be the site's registrable domain (no scheme/port); Origins must be
-// the exact browser origins. Defaults target local dev; set Fido2:* for prod.
 services.AddSingleton<WebAuthnChallengeStore>();
-services.AddFido2(options => {
+services.AddFido2(options =>
+{
     options.ServerDomain = configuration["Fido2:ServerDomain"] ?? "localhost";
-    options.ServerName = configuration["Fido2:ServerName"] ?? "App";
+    options.ServerName = configuration["Fido2:ServerName"] ?? "Ephemeris";
     options.Origins = new HashSet<string>(
-        configuration.GetSection("Fido2:Origins").Get<string[]>() ?? ["https://localhost:5173"]);
+        configuration.GetSection("Fido2:Origins").Get<string[]>()
+        ?? ["https://localhost:5173"]);
 });
 
-// ---- Forwarded headers (real client IP/scheme behind a reverse proxy) ----
-services.Configure<ForwardedHeadersOptions>(options => {
+services.Configure<ForwardedHeadersOptions>(options =>
+{
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     options.KnownIPNetworks.Clear();
     options.KnownProxies.Clear();
 });
-
-services.AddHsts(options => {
+services.AddHsts(options =>
+{
     options.MaxAge = TimeSpan.FromDays(365);
     options.IncludeSubDomains = true;
     options.Preload = true;
 });
 
-// ---- Rate limiting: per-IP window guarding the auth endpoints ----
-services.AddRateLimiter(options => {
-    options.RejectionStatusCode = 429;
-    options.AddPolicy("auth", httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            _ => new FixedWindowRateLimiterOptions {
-                PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0,
-            }));
+services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("auth", context => FixedWindow(
+        "auth:" + ClientIdentity(context), permitLimit: 10, TimeSpan.FromMinutes(1)));
+    options.AddPolicy("intelligence", context => FixedWindow(
+        "intelligence:" + ClientIdentity(context), permitLimit: 12, TimeSpan.FromMinutes(1)));
+    options.AddPolicy("local-api", context => FixedWindow(
+        "local-api:" + ClientIdentity(context), permitLimit: 120, TimeSpan.FromMinutes(1)));
 });
 
-// ---------- Build ----------
 var app = builder.Build();
 
-// ---------- Middleware ----------
-app.UseForwardedHeaders();
+// Fail fast if persistence cannot initialize. Constructing the token service
+// also writes the private integration descriptor consumed by coding agents and
+// the Celestial plugin.
+await app.Services.GetRequiredService<EphemerisStore>().InitializeAsync();
+_ = app.Services.GetRequiredService<LocalApiTokenService>();
 
-if (app.Environment.IsDevelopment()) {
+app.UseForwardedHeaders();
+if (app.Environment.IsDevelopment())
+{
     app.UseSwagger();
     app.UseSwaggerUI();
-} else {
+}
+else
+{
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+// Ephemeris intentionally exposes its agent and Celestial integrations over
+// loopback HTTP. Public deployments should terminate TLS at the reverse proxy;
+// an application-level redirect would break the generated local descriptor.
 
-// ---- Security headers on every response ----
-app.Use(async (context, next) => {
+app.Use(async (context, next) =>
+{
     var headers = context.Response.Headers;
     headers["X-Content-Type-Options"] = "nosniff";
     headers["X-Frame-Options"] = "DENY";
     headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
     headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()";
-    headers["Content-Security-Policy"] =
-        "default-src 'self'; " +
-        "base-uri 'self'; " +
-        "object-src 'none'; " +
-        "frame-ancestors 'none'; " +
-        "img-src 'self' data: https:; " +
-        "font-src 'self' data:; " +
-        "style-src 'self' 'unsafe-inline'; " +   // React/Tailwind inline styles
-        "script-src 'self'; " +
-        "connect-src 'self' ws: wss:; " +          // /api + SignalR
-        "form-action 'self'; " +
-        "upgrade-insecure-requests";
+    string csp =
+        "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; " +
+        "img-src 'self' data: https:; font-src 'self' data:; " +
+        "style-src 'self' 'unsafe-inline'; script-src 'self'; " +
+        "connect-src 'self' ws: wss:; form-action 'self'";
+    headers["Content-Security-Policy"] = app.Environment.IsDevelopment()
+        ? csp
+        : csp + "; upgrade-insecure-requests";
     await next();
 });
 
-// Vite content-hashes everything under /assets, so cache those immutably for a
-// year; index.html must always revalidate so redeploys are picked up.
-static void SetStaticCache(StaticFileResponseContext ctx) {
-    var resp = ctx.Context.Response;
-    if (ctx.Context.Request.Path.StartsWithSegments("/assets"))
-        resp.Headers.CacheControl = "public, max-age=31536000, immutable";
-    else if (string.Equals(ctx.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
-        resp.Headers.CacheControl = "no-cache";
+static void SetStaticCache(StaticFileResponseContext context)
+{
+    HttpResponse response = context.Context.Response;
+    if (context.Context.Request.Path.StartsWithSegments("/assets"))
+        response.Headers.CacheControl = "public, max-age=31536000, immutable";
+    else if (string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
+        response.Headers.CacheControl = "no-cache";
     else
-        resp.Headers.CacheControl = "public, max-age=604800";
+        response.Headers.CacheControl = "public, max-age=604800";
 }
 
 app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = SetStaticCache });
@@ -199,37 +235,91 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// ---- Hubs & controllers ----
 app.MapHub<RealtimeHub>("/hub").RequireCors("AllowFrontend");
 app.MapControllers().RequireCors("AllowFrontend");
 app.MapHealthChecks("/health").AllowAnonymous();
+app.MapMcp();
 
-// ---- SPA fallback ----
-// Client-routed paths return index.html; unknown /api paths get a plain 404.
-string[] spaRoutes = ["/", "/login", "/register", "/notes", "/settings"];
-foreach (var route in spaRoutes)
-    app.MapGet(route, ctx => ServeSpaIndex(ctx, StatusCodes.Status200OK));
-
-app.MapFallback(ctx => {
-    if (ctx.Request.Path.StartsWithSegments("/api")) {
-        ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+// Preserve real 404s for backend/integration paths while supporting all current
+// and future nested React routes without a server route for each one.
+app.MapFallback(context =>
+{
+    PathString path = context.Request.Path;
+    if (path.StartsWithSegments("/api")
+        || path.StartsWithSegments("/hub")
+        || path.StartsWithSegments("/mcp")
+        || path.StartsWithSegments("/health"))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
         return Task.CompletedTask;
     }
-    return ServeSpaIndex(ctx, StatusCodes.Status404NotFound);
+
+    bool knownSpaRoute = path == "/"
+        || path.StartsWithSegments("/login")
+        || path.StartsWithSegments("/register")
+        || path.StartsWithSegments("/dashboard")
+        || path.StartsWithSegments("/pulse")
+        || path.StartsWithSegments("/projects")
+        || path.StartsWithSegments("/proposals")
+        || path.StartsWithSegments("/sources")
+        || path.StartsWithSegments("/settings");
+    return ServeSpaIndex(context,
+        knownSpaRoute ? StatusCodes.Status200OK : StatusCodes.Status404NotFound);
 });
 
-app.Run();
+await app.RunAsync();
 
-static Task ServeSpaIndex(HttpContext context, int statusCode) {
-    context.Response.StatusCode = statusCode;
-    context.Response.ContentType = "text/html; charset=utf-8";
-    var indexPath = Path.Combine(
-        context.RequestServices.GetRequiredService<IHostEnvironment>().ContentRootPath,
-        "wwwroot", "index.html");
-    // The frontend may not be built (backend tests / CI) — return the status
-    // without the SPA shell rather than throwing on a missing file.
-    return File.Exists(indexPath) ? context.Response.SendFileAsync(indexPath) : Task.CompletedTask;
+static RateLimitPartition<string> FixedWindow(
+    string partitionKey,
+    int permitLimit,
+    TimeSpan window) =>
+    RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+        new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = permitLimit,
+            Window = window,
+            QueueLimit = 0,
+            AutoReplenishment = true,
+        });
+
+static string ClientIdentity(HttpContext context) =>
+    context.User.Identity?.Name
+    ?? context.Connection.RemoteIpAddress?.ToString()
+    ?? "unknown";
+
+static SymmetricSecurityKey CreateSigningKey(
+    EphemerisPaths paths,
+    IConfiguration configuration)
+{
+    string secret = paths.GetOrCreateSecret(
+        configuration, "Jwt:Key", "jwt.key", 32);
+    byte[] bytes;
+    try
+    {
+        bytes = Convert.FromBase64String(secret);
+    }
+    catch (FormatException exception)
+    {
+        throw new InvalidOperationException(
+            "Jwt:Key must be a base64-encoded HMAC key.", exception);
+    }
+    if (bytes.Length < 32)
+        throw new InvalidOperationException(
+            "Jwt:Key must decode to at least 32 bytes.");
+    return new SymmetricSecurityKey(bytes);
 }
 
-// Exposed so integration tests can boot the real app via WebApplicationFactory<Program>.
+static Task ServeSpaIndex(HttpContext context, int statusCode)
+{
+    context.Response.StatusCode = statusCode;
+    context.Response.ContentType = "text/html; charset=utf-8";
+    string indexPath = Path.Combine(
+        context.RequestServices.GetRequiredService<IHostEnvironment>().ContentRootPath,
+        "wwwroot", "index.html");
+    return File.Exists(indexPath)
+        ? context.Response.SendFileAsync(indexPath)
+        : Task.CompletedTask;
+}
+
+// Exposed so integration tests can boot the real application.
 public partial class Program { }

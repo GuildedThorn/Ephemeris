@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "celestial.integration.ephemeris",
+  "version": "1.1.0",
+  "assembly": "Celestial.Ephemeris.dll",
+  "entryPoint": "Celestial.Ephemeris.EphemerisPlugin",
+  "sha256": "__SHA256__",
+  "permissions": [
+    "RenderScene",
+    "NetworkClient",
+    "ReadUserFiles",
+    "ReadSecrets"
+  ]
+}

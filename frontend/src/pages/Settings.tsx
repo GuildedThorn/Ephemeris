@@ -3,8 +3,8 @@ import SecurityKeysForm from "@components/UserSettings/SecurityKeysForm";
 
 export default function Settings() {
 	return (
-		<div className="mx-auto max-w-2xl space-y-8 px-4 py-10">
-			<h1 className="text-2xl font-bold">Settings</h1>
+		<div className="page max-w-2xl space-y-8 text-left">
+			<div><div className="eyebrow text-primary">Identity & security</div><h1 className="mt-2 text-3xl font-semibold">Settings</h1></div>
 
 			<section className="panel p-6">
 				<BasicInfoForm />

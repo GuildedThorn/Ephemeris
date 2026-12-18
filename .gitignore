@@ -5,6 +5,7 @@
 # .NET
 **/bin/
 **/obj/
+**/.godot/
 /publish
 
 # Node / frontend
