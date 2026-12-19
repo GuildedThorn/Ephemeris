@@ -26,12 +26,7 @@
 
             # Regenerate after changing package-lock.json:
             #   nix run nixpkgs#prefetch-npm-deps -- frontend/package-lock.json
-            npmDepsHash = "sha256-VGCNs2IySuZ+Z0hN31U2lO8TZPxcU0QERsmc99075ZE=";
-
-            # npm 11 treats optional peer deps from @napi-rs/wasm-runtime as
-            # required, but package-lock.json omits @emnapi/core and
-            # @emnapi/runtime. Keep `npm ci` in sync with the pinned lockfile.
-            npmFlags = [ "--legacy-peer-deps" ];
+            npmDepsHash = "sha256-11VTdpjYZG3djrhUu5lwZdKyBNVFDiEAn3i9HapMsEI=";
 
             installPhase = ''
               runHook preInstall
