@@ -24,7 +24,7 @@
     <!-- Pin patched standalone crypto package; IdentityModel resolves vulnerable 10.0.2 transitively. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.22.0" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <!-- Pin the patched native SQLite bundle instead of the vulnerable 2.1.11
          transitive version currently selected by Microsoft.Data.Sqlite. -->
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
